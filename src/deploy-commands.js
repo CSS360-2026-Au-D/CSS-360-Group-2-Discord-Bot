@@ -1,6 +1,7 @@
 
 import { REST, Routes, SlashCommandBuilder } from "discord.js";
 import { GENRES, SOLO, GROUP } from "./events/guess-game.js";
+import { SPOTIFY_CHARTS } from "./events/spotify-charts.js";
 
 const commands = [
   new SlashCommandBuilder()
@@ -179,6 +180,20 @@ const commands = [
       option.setName("playlist")
         .setDescription("Name of the playlist")
         .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName("spotifyplay")
+    .setDescription("Play a live Spotify chart like Today's Top Hits")
+    .addStringOption((option) =>
+      option.setName("chart")
+        .setDescription("Which Spotify playlist (default: Today's Top Hits)")
+        .addChoices(
+          ...Object.entries(SPOTIFY_CHARTS).map(([value, chart]) => ({ name: chart.label, value }))
+        )
+    )
+    .addBooleanOption((option) =>
+      option.setName("shuffle").setDescription("Shuffle the songs")
     ),
 
   new SlashCommandBuilder()

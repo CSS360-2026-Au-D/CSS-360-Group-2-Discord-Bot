@@ -39,6 +39,12 @@ const event = {
       argument = interaction.options.getString("name") || "";
     } else if (commandName === "ai") {
       argument = interaction.options.getString("question") || "";
+    } else if (commandName === "guess") {
+      // "/guess" with mode "solo" and genre "rock" becomes "/guess solo rock".
+      // Either one can be empty, and the game asks for it with buttons.
+      const mode = interaction.options.getString("mode");
+      const genre = interaction.options.getString("genre");
+      argument = [mode, genre].filter(Boolean).join(" ");
     }
 
     const rawContent = argument
@@ -72,6 +78,9 @@ const event = {
         sendTyping: () => interaction.channel.sendTyping(),
         awaitMessages: (options) =>
           interaction.channel.awaitMessages(options),
+        // Guess the Song listens to the chat with a collector
+        createMessageCollector: (options) =>
+          interaction.channel.createMessageCollector(options),
       },
     };
 

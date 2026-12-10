@@ -1,5 +1,6 @@
 
 import { REST, Routes, SlashCommandBuilder } from "discord.js";
+import { GENRES, SOLO, GROUP } from "./events/guess-game.js";
 
 const commands = [
   new SlashCommandBuilder()
@@ -55,14 +56,34 @@ const commands = [
     ),
 
   new SlashCommandBuilder()
-    .setName("guess")
-    .setDescription("Play Guess the Song"),
-
-  new SlashCommandBuilder()
     .setName("leaderboard")
     .setDescription("Show Guess the Song scores"),
 
-  new SlashCommandBuilder()
+    new SlashCommandBuilder()
+    .setName("guess")
+    .setDescription("Play Guess the Song")
+    // Both options are optional. Anything left empty is asked with buttons.
+    .addStringOption(option =>
+      option.setName("mode")
+        .setDescription("Play on your own or with everyone in the channel")
+        .setRequired(false)
+        .addChoices(
+          { name: "Solo", value: SOLO },
+          { name: "With others", value: GROUP }
+        )
+    )
+    .addStringOption(option =>
+      option.setName("genre")
+        .setDescription("Which kind of music")
+        .setRequired(false)
+        .addChoices(
+          // The same genres as the buttons, plus "Surprise me"
+          ...GENRES.map(genre => ({ name: genre.label, value: genre.value })),
+          { name: "Surprise me", value: "random" }
+        )
+    ),
+
+    new SlashCommandBuilder()
     .setName("help")
     .setDescription("Show available commands"),
 

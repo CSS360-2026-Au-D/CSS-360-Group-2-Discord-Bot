@@ -11,7 +11,7 @@ const HELP_TEXT =
   "/aiplay [prompt] [count] - Generate an AI DJ queue and play songs (max 50 songs)\n" +
   "/similar song name - Recommend similar songs\n" +
   "/song song name [by artist] - Search for a song and preview\n" +
-  "/guess [genre] - Play Guess the Song\n" +
+  "/guess [solo|group] [genre] - Play Guess the Song (alone or with everyone)\n" +
   "/leaderboard - Show Guess the Song scores\n" +
   "\n❤️ Favorite Songs:\n" +
   "/saveFavorite - Save a song (reply to a bot song message)\n" +

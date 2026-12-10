@@ -2,12 +2,19 @@
 // Guess the Song (/guess) and scores (/leaderboard)
 //
 // HOW THE GAME WORKS
-// The player picks a genre with buttons (or types it: "/guess rock").
-// Then they get 3 guesses. Every wrong guess unlocks a bigger hint:
-//   Guess 1: 10 seconds of the song                              -> 3 points
-//   Guess 2: 20 seconds + a blurred album cover                  -> 2 points
-//   Guess 3: 30 seconds + the blurred cover + the artist's name  -> 1 point
-// After 3 wrong guesses the bot reveals the answer.
+// 1. The bot shows the rules, then the player who typed /guess picks:
+//    - how to play:  🎧 Solo (only they can guess) or 👥 With others (anyone in the channel)
+//    - a genre:      Pop, Rock, ... or "Surprise me"
+//    (They can skip the buttons by typing it: "/guess solo rock".)
+// 2. There are 3 rounds. Each round gives a bigger hint:
+//      Round 1: 10 seconds (from a random spot) + release year + word count   -> 6 points
+//      Round 2: 20 seconds + blurred cover + a few letters of the title       -> 4 points
+//      Round 3: 30 seconds + blurred cover + more letters + the artist's name -> 2 points
+// 3. Each player gets 2 guesses per round. The FIRST correct title wins the points.
+//    Naming the artist in rounds 1-2 earns bonus points (first person only),
+//    and the game keeps going for the title.
+//    The bot reacts to every guess: ✅ title, 🎤 artist, ❌ wrong, 🚫 out of guesses.
+// 4. If nobody gets it after round 3, the bot reveals the answer.
 //
 // WHAT IT USES
 // - iTunes Search API to find a random song (same API as /song)
@@ -15,13 +22,15 @@
 // No new packages are needed.
 //
 // HOW THE CODE IS ORGANIZED (top to bottom)
-// 1. Settings           - the rounds, timers, genres, and spam limits
-// 2. Game memory        - who is playing where, and everyone's scores
-// 3. Checking guesses   - deciding if a guess matches the title
-// 4. Making the hints   - asking for a genre, picking a song, cutting audio, blurring the cover
-// 5. The game itself    - playing the 3 rounds
-// 6. The leaderboard    - showing the top scores
-// 7. The event          - what messageCreate.js calls for every message
+// 1. Settings           - rounds, timers, genres, modes, and spam limits
+// 2. Game memory        - which games are running, and everyone's scores
+// 3. Checking guesses   - deciding if a guess matches the title or artist
+// 4. Setting up a game  - the rules card, and the mode and genre buttons
+// 5. Making the hints   - picking a song, cutting audio, blurring the cover, letter hints
+// 6. Collecting guesses - listening to the chat during one round
+// 7. The game itself    - playing the 3 rounds
+// 8. The leaderboard    - showing the top scores
+// 9. The event          - what messageCreate.js calls for every message
 // ==================================================
 
 import axios from "axios"; // makes web requests (to iTunes)
@@ -33,29 +42,48 @@ import {
   ButtonBuilder, // one button
   ButtonStyle, // button colors
   EmbedBuilder, // the cards the bot sends
-  MessageFlags, // used to send a message only one person can see
 } from "discord.js";
 
 // ==================================================
 // 1. Settings
 // ==================================================
 
-// One entry per guess. To change the game (more rounds, longer clips,
-// different points), you only need to edit this list.
+// One entry per round. To change the game (more rounds, longer clips,
+// different points, more letters), you only need to edit this list.
+// The rules card is built from these numbers, so it updates by itself.
+//   seconds        - how long the clip is
+//   points         - points for the title
+//   artistPoints   - bonus for naming the artist (0 = no bonus this round)
+//   randomStart    - start the clip at a random spot instead of the beginning
+//   showYear       - show the release year and how many words the title has
+//   lettersShown   - share of the title's letters to show (0.15 = about 15%)
+//   showCover      - show the blurred album cover
+//   showArtist     - show the artist's name
 const ROUNDS = [
-  { seconds: 10, points: 3, showCover: false, showArtist: false }, // guess 1
-  { seconds: 20, points: 2, showCover: true, showArtist: false }, // guess 2
-  { seconds: 30, points: 1, showCover: true, showArtist: true }, // guess 3
+  { seconds: 10, points: 6, artistPoints: 3, randomStart: true, showYear: true, lettersShown: 0, showCover: false, showArtist: false },
+  { seconds: 20, points: 4, artistPoints: 2, randomStart: false, showYear: false, lettersShown: 0.15, showCover: true, showArtist: false },
+  { seconds: 30, points: 2, artistPoints: 0, randomStart: false, showYear: false, lettersShown: 0.3, showCover: true, showArtist: true },
 ];
 
-// How long the player has to type each guess (30,000 ms = 30 seconds).
+// iTunes previews are 30 seconds long. Used to pick a random start
+// that still leaves room for the whole clip.
+const PREVIEW_SECONDS = 30;
+
+// How many guesses each player gets in each round.
+const GUESSES_PER_ROUND = 2;
+
+// How long each round lasts (30,000 ms = 30 seconds).
 const GUESS_TIME_MS = 30_000;
 
-// How long the player has to click a genre button (30 seconds).
+// How long the player has to click a button (30 seconds).
 const PICK_TIME_MS = 30_000;
 
+// The two ways to play.
+const SOLO = "solo"; // only the person who typed /guess can guess
+const GROUP = "group"; // anyone in the channel can guess
+
 // The genre buttons. "value" is what we search iTunes for.
-// To add a genre, just add a line here.
+// To add a genre, just add a line here. (The slash command uses this list too.)
 const GENRES = [
   { label: "Pop", value: "pop", emoji: "🎤" },
   { label: "Rock", value: "rock", emoji: "🎸" },
@@ -81,9 +109,11 @@ const COOLDOWN_MS = 5_000; // a player must wait 5 seconds between games
 // (the same way favorite songs work right now).
 // ==================================================
 
-// Which channels have a game running, and who is playing in each one.
-// Example: Map { "channel-123" => "user-456" }
-// Only one game is allowed per channel at a time.
+// The games that are running, one per channel.
+// Example: Map { "channel-123" => { starterId: "user-456", mode: "group", ... } }
+// "mode" is null until the starter picks Solo or With others.
+// "artistWinner" is who named the artist (null until someone does).
+// "lettersShown" is which letters of the title the hints have shown so far.
 const activeGames = new Map();
 
 // Each player's total points.
@@ -124,15 +154,42 @@ export function isCorrectGuess(guess, title) {
   return normalizeTitle(guess) === answer;
 }
 
-// Returns true if this message was sent by the person currently playing
-// in this channel. messageCreate.js uses this so that a guess like "ping"
-// or "help" is NOT also run as a normal bot command.
-export function isPlayingGuessGame(message) {
-  const playerId = activeGames.get(message.channel?.id);
+// Returns true if the guess names the artist. For songs with several artists
+// ("Calvin Harris & Dua Lipa"), naming any one of them counts.
+export function isArtistGuess(guess, artistName) {
+  if (!artistName) return false;
 
-  // "playerId !== undefined" makes sure a game is actually running here.
-  // Without it, a message with no user ID would wrongly count as "playing".
-  return playerId !== undefined && playerId === message.author?.id;
+  // The full name, plus each name split on ",", "&", "feat." and "ft."
+  const names = [artistName, ...artistName.split(/,|&|\bfeat\.?|\bft\.?/i)];
+  const cleanGuess = normalizeTitle(guess);
+
+  return names.some((name) => {
+    const cleanName = normalizeTitle(name);
+    return cleanName !== "" && cleanName === cleanGuess;
+  });
+}
+
+// Returns true if this message counts as a guess in the game running
+// in its channel. Used in two places:
+// - messageCreate.js, so a guess like "ping" or "help" is NOT also run as a command
+// - collectGuesses below, to decide which chat messages are guesses
+export function isGuessMessage(message, game) {
+  if (!game) return false; // no game running here
+  if (message.author?.bot) return false; // bots never guess
+
+  const text = (message.content || "").trim();
+  if (!text) return false; // a picture or sticker with no text isn't a guess
+  if (text.startsWith("/")) return false; // commands like "/song" still work during a game
+
+  // With others: anyone's message is a guess.
+  // Solo (or while the starter is still picking): only the starter's messages are.
+  if (game.mode === GROUP) return true;
+  return message.author?.id === game.starterId;
+}
+
+// The version messageCreate.js uses: looks up the game in this message's channel.
+export function isPlayingGuessGame(message) {
+  return isGuessMessage(message, activeGames.get(message.channel?.id));
 }
 
 // Discord rejects embeds with very long text (titles max 256 characters),
@@ -154,22 +211,74 @@ export function isSafeUrl(url) {
 }
 
 // ==================================================
-// 4. Making the hints
+// 4. Setting up a game
 // ==================================================
 
-// Builds the genre buttons. Discord allows at most 5 buttons per row,
-// so we split them into rows of 5.
-function genreButtons() {
-  const choices = [...GENRES, { label: "Surprise me", value: RANDOM, emoji: "🎲" }];
+// Reads what the player typed after "/guess".
+//   "/guess"            -> { mode: null, genre: null }   (ask for both)
+//   "/guess rock"       -> { mode: null, genre: "rock" } (ask for the mode)
+//   "/guess solo rock"  -> { mode: "solo", genre: "rock" } (ask nothing)
+export function parseGuessCommand(text) {
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
-  const buttons = choices.map((choice) =>
-    new ButtonBuilder()
-      .setCustomId(`guess-genre:${choice.value}`) // tells us which button was clicked
-      .setLabel(choice.label)
-      .setEmoji(choice.emoji)
-      .setStyle(choice.value === RANDOM ? ButtonStyle.Primary : ButtonStyle.Secondary)
-  );
+  // If the first word is "solo" or "group", that's the mode.
+  let mode = null;
+  if (words[0] === SOLO || words[0] === GROUP) {
+    mode = words.shift(); // take it off the front of the list
+  }
 
+  // Whatever is left is the genre (it can be more than one word, like "hip hop").
+  const genre = words.join(" ") || null;
+  return { mode, genre };
+}
+
+// The rules card shown at the start of every game.
+// It's built from the settings, so it's always correct.
+function rulesCard(game, genre) {
+  const points = ROUNDS.map((round) => round.points).join(" / ");
+
+  // The rounds with an artist bonus, e.g. "1 or 2" and "3 / 2".
+  const bonusRounds = ROUNDS.filter((round) => round.artistPoints > 0);
+  const bonusRoundNumbers = bonusRounds.map((round) => ROUNDS.indexOf(round) + 1).join(" or ");
+  const bonusPoints = bonusRounds.map((round) => round.artistPoints).join(" / ");
+
+  const card = new EmbedBuilder()
+    .setColor(0x5865f2) // Discord blue
+    .setTitle("🎵 Guess the Song: How to play")
+    .setDescription(
+      [
+        "• Listen to the clip and type the song title in chat",
+        `• ${ROUNDS.length} rounds, and each one gives a bigger hint`,
+        `• ${GUESSES_PER_ROUND} guesses per round. Faster = more points (${points})`,
+        bonusRounds.length > 0
+          ? `• Name the artist in round ${bonusRoundNumbers} for bonus points (${bonusPoints}). First person only!`
+          : null,
+        "• Reactions: ✅ title · 🎤 artist · ❌ wrong · 🚫 out of guesses",
+      ]
+        .filter(Boolean) // drop the artist line if no round has a bonus
+        .join("\n")
+    );
+
+  // Once a choice is made, show it on the card.
+  if (game.mode === SOLO) {
+    card.addFields({ name: "Mode", value: `🎧 Solo: only <@${game.starterId}> can guess` });
+  } else if (game.mode === GROUP) {
+    card.addFields({ name: "Mode", value: "👥 With others: anyone in this channel can guess!" });
+  }
+  if (genre) {
+    const label = genre === RANDOM ? "Surprise me 🎲" : genreLabel(genre);
+    card.addFields({ name: "Genre", value: shorten(label, 100) });
+  }
+  return card;
+}
+
+// "hip hop" -> "Hip Hop". A genre someone typed that isn't a button stays as typed.
+function genreLabel(genre) {
+  return GENRES.find((g) => g.value === genre)?.label || genre;
+}
+
+// Discord allows at most 5 buttons per row, so this splits buttons into rows of 5.
+function toRows(buttons) {
   const rows = [];
   for (let i = 0; i < buttons.length; i += 5) {
     rows.push(new ActionRowBuilder().addComponents(buttons.slice(i, i + 5)));
@@ -177,47 +286,110 @@ function genreButtons() {
   return rows;
 }
 
-// Asks the player to pick a genre with buttons.
-// Returns the genre (e.g. "rock"), RANDOM, or null if they didn't pick in time.
-async function askForGenre(message) {
-  const prompt = await message.reply({
-    content: "🎶 **Guess the Song!** Pick a genre:",
-    components: genreButtons(),
-  });
+// The "Solo" and "With others" buttons.
+function modeButtons() {
+  return toRows([
+    new ButtonBuilder()
+      .setCustomId(`guess-mode:${SOLO}`)
+      .setLabel("Play solo")
+      .setEmoji("🎧")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`guess-mode:${GROUP}`)
+      .setLabel("Play with others")
+      .setEmoji("👥")
+      .setStyle(ButtonStyle.Primary),
+  ]);
+}
 
-  let click;
+// The genre buttons, plus "Surprise me".
+function genreButtons() {
+  const choices = [...GENRES, { label: "Surprise me", value: RANDOM, emoji: "🎲" }];
+
+  return toRows(
+    choices.map((choice) =>
+      new ButtonBuilder()
+        .setCustomId(`guess-genre:${choice.value}`) // tells us which button was clicked
+        .setLabel(choice.label)
+        .setEmoji(choice.emoji)
+        .setStyle(choice.value === RANDOM ? ButtonStyle.Primary : ButtonStyle.Secondary)
+    )
+  );
+}
+
+// Waits for the starter to click one of the buttons whose ID starts with `prefix`.
+// Returns the click, or null if nobody clicked in time.
+async function waitForClick(prompt, starterId, prefix) {
   try {
-    // Wait for a button click on this message.
-    click = await prompt.awaitMessageComponent({
-      // Only the player's click counts. Anyone else gets a private note.
+    return await prompt.awaitMessageComponent({
       filter: async (interaction) => {
-        if (interaction.user.id === message.author.id) return true;
-        await interaction
-          .reply({
-            content: "This isn't your game! Start your own with /guess.",
-            flags: MessageFlags.Ephemeral, // only they can see this
-          })
-          .catch(() => {});
+        if (interaction.user.id === starterId && interaction.customId.startsWith(prefix)) {
+          return true; // the starter clicked the right kind of button
+        }
+        // Someone else clicked. Quietly acknowledge it so Discord doesn't show
+        // "This interaction failed", but don't change anything.
+        await interaction.deferUpdate().catch(() => {});
         return false;
       },
       time: PICK_TIME_MS,
     });
   } catch {
-    // awaitMessageComponent throws an error when time runs out.
-    await prompt
-      .edit({ content: "⏰ No genre picked, so the game was cancelled.", components: [] })
-      .catch(() => {});
-    return null;
+    return null; // awaitMessageComponent throws an error when time runs out
+  }
+}
+
+// Shows the rules card and asks for whatever the player didn't type
+// (the mode, the genre, or both). Every step edits the SAME message,
+// so the chat doesn't fill up.
+// Returns the genre, or null if the game was cancelled.
+// (The mode is saved straight onto `game`.)
+async function setUpGame(message, game, typed) {
+  let genre = typed.genre;
+  let mode = typed.mode;
+
+  // What the message should show right now, based on what's still missing.
+  const screen = () => {
+    if (!mode) return { content: "How do you want to play?", components: modeButtons() };
+    if (!genre) return { content: "Pick a genre:", components: genreButtons() };
+    return { content: "Starting the game... 🎶", components: [] };
+  };
+  const show = () => ({ embeds: [rulesCard({ ...game, mode }, genre)], ...screen() });
+
+  // Send the rules card (with buttons if something is missing).
+  const prompt = await message.reply(show());
+
+  // Ask for the mode, if they didn't type one.
+  if (!mode) {
+    const click = await waitForClick(prompt, game.starterId, "guess-mode:");
+    if (!click) return cancel(prompt);
+    mode = click.customId.slice("guess-mode:".length); // "guess-mode:solo" -> "solo"
+    await click.update(show()); // move on to the next step in the same message
   }
 
-  // "guess-genre:rock" -> "rock"
-  const genre = click.customId.slice("guess-genre:".length);
-  const label = GENRES.find((g) => g.value === genre)?.label || "Surprise me 🎲";
+  // Ask for the genre, if they didn't type one.
+  if (!genre) {
+    const click = await waitForClick(prompt, game.starterId, "guess-genre:");
+    if (!click) return cancel(prompt);
+    genre = click.customId.slice("guess-genre:".length); // "guess-genre:rock" -> "rock"
+    await click.update(show());
+  }
 
-  // Replace the buttons with the choice, so nobody can click them again.
-  await click.update({ content: `🎶 Genre: **${label}**`, components: [] });
+  game.mode = mode; // from now on, guesses are counted using this mode
   return genre;
 }
+
+// Ends the setup when nobody clicked in time. Returns null so
+// setUpGame can write "return cancel(prompt)".
+async function cancel(prompt) {
+  await prompt
+    .edit({ content: "⏰ Nothing was picked, so the game was cancelled.", embeds: [], components: [] })
+    .catch(() => {});
+  return null;
+}
+
+// ==================================================
+// 5. Making the hints
+// ==================================================
 
 // Searches iTunes and returns one random song (or null if none were found).
 async function pickRandomTrack(genre) {
@@ -245,7 +417,8 @@ async function pickRandomTrack(genre) {
       isSafeUrl(track.artworkUrl100) && // a cover to blur, as a safe https link
       track.trackExplicitness !== "explicit" && // double-check: no explicit songs
       track.trackName && // a title
-      normalizeTitle(track.trackName) // a title that isn't empty after cleaning
+      normalizeTitle(track.trackName) && // a title that isn't empty after cleaning
+      !normalizeTitle(track.trackName).includes(normalizeTitle(term)) // not a song called "Rock" when the genre is rock
   );
 
   if (playable.length === 0) return null;
@@ -254,30 +427,50 @@ async function pickRandomTrack(genre) {
   return playable[Math.floor(Math.random() * playable.length)];
 }
 
-// Runs ffmpeg with the given settings and gives back its output
-// (the cut audio or the blurred image) as a Buffer (raw file data).
+// Downloads a file (the song preview or the album cover) and returns its bytes.
+// We download with Node and hand the bytes to ffmpeg, instead of letting
+// ffmpeg download them itself: the ffmpeg we install can't look up web
+// addresses inside the dev container. (playlist-player.js does the same.)
+export async function download(url) {
+  if (!isSafeUrl(url)) throw new Error("Only https links can be downloaded");
+
+  const response = await axios.get(url, {
+    responseType: "arraybuffer", // raw bytes, not text
+    timeout: 10_000, // give up after 10 seconds
+    maxContentLength: 5 * 1024 * 1024, // previews are about 1 MB, so refuse anything over 5 MB
+  });
+  return Buffer.from(response.data);
+}
+
+// Runs ffmpeg on `input` (the bytes of a file) and gives back its output
+// (the cut audio or the blurred image) as a Buffer.
 // Both makeClip and makeBlurredCover use this.
-function runFfmpeg(args) {
+function runFfmpeg(input, args) {
   return new Promise((resolve, reject) => {
-    // "-loglevel error" keeps ffmpeg quiet unless something goes wrong.
-    // "-protocol_whitelist" only lets ffmpeg download from https links
-    //   (a second safety lock on top of isSafeUrl).
-    // "pipe:1" tells ffmpeg to hand the result back to us instead of saving a file.
+    // "-loglevel error"            keeps ffmpeg quiet unless something goes wrong.
+    // "-protocol_whitelist pipe"   ffmpeg can't open any links or files, only what we hand it.
+    // "-i pipe:0"                  read the input from us...
+    // "pipe:1"                     ...and hand the result back to us instead of saving a file.
     const ffmpeg = spawn(ffmpegPath, [
       "-loglevel", "error",
-      "-protocol_whitelist", "https,tls,tcp",
+      "-protocol_whitelist", "pipe",
+      "-i", "pipe:0",
       ...args,
       "pipe:1",
     ]);
 
-    // ffmpeg sends its output in small pieces ("chunks"), so we collect them.
-    const chunks = [];
+    const chunks = []; // ffmpeg sends its output in small pieces, so we collect them
+    const errors = []; // and its error messages, so a failure says what went wrong
 
-    // Safety net: if the download hangs, stop ffmpeg after 20 seconds.
+    // Safety net: if ffmpeg hangs, stop it after 20 seconds.
     const timer = setTimeout(() => ffmpeg.kill(), 20_000);
 
-    // Save each piece of output as it arrives.
     ffmpeg.stdout.on("data", (chunk) => chunks.push(chunk));
+    ffmpeg.stderr.on("data", (chunk) => errors.push(chunk));
+
+    // ffmpeg can stop reading early (it only needs the first few seconds),
+    // which is normal, so ignore errors from feeding it the input.
+    ffmpeg.stdin.on("error", () => {});
 
     // ffmpeg could not start at all.
     ffmpeg.on("error", (error) => {
@@ -291,17 +484,21 @@ function runFfmpeg(args) {
       if (code === 0 && chunks.length > 0) {
         resolve(Buffer.concat(chunks)); // join the pieces into one file
       } else {
-        reject(new Error(`ffmpeg stopped with code ${code}`));
+        const details = Buffer.concat(errors).toString().trim().slice(0, 300);
+        reject(new Error(`ffmpeg stopped with code ${code}: ${details}`));
       }
     });
+
+    // Hand ffmpeg the file.
+    ffmpeg.stdin.end(input);
   });
 }
 
-// Returns the first `seconds` of the iTunes preview as an mp3.
+// Returns `seconds` of the song preview as an mp3, starting at `startAt` seconds.
 // (mp3 is used because Discord can play it right in the chat.)
-export function makeClip(previewUrl, seconds) {
-  return runFfmpeg([
-    "-i", previewUrl, // input: the 30-second iTunes preview
+export function makeClip(audio, seconds, startAt = 0) {
+  return runFfmpeg(audio, [
+    "-ss", String(startAt), // skip to this point
     "-t", String(seconds), // only keep this many seconds
     "-vn", // ignore any video/artwork inside the audio file
     "-map_metadata", "-1", // remove hidden file info, which could reveal the song title
@@ -311,9 +508,8 @@ export function makeClip(previewUrl, seconds) {
 }
 
 // Returns the album cover, blurred so it's a hint and not the answer, as a png.
-export function makeBlurredCover(artworkUrl) {
-  return runFfmpeg([
-    "-i", artworkUrl.replace("100x100", "300x300"), // ask iTunes for a bigger cover
+export function makeBlurredCover(image) {
+  return runFfmpeg(image, [
     "-vf", "scale=300:300,boxblur=12:2", // resize, then blur (bigger numbers = blurrier)
     "-frames:v", "1", // it's one picture, not a video
     "-f", "image2pipe", // output a single image...
@@ -321,8 +517,248 @@ export function makeBlurredCover(artworkUrl) {
   ]);
 }
 
+// The title the way the hints show it: without "(feat. X)", "[Live]"
+// or " - Remastered", which players don't need to type.
+export function displayTitle(title) {
+  return title
+    .replace(/\(.*?\)|\[.*?\]/g, "") // remove anything in brackets
+    .replace(/\s-\s.*$/, "") // remove endings like " - Remastered 2011"
+    .replace(/\s+/g, " ") // turn double spaces into single spaces
+    .trim();
+}
+
+// True for a letter in any language ("a", "é", "다"). Numbers and punctuation are not letters.
+function isLetter(char) {
+  return /\p{L}/u.test(char);
+}
+
+// "📅 2019 · 2 words" (the year is left out if iTunes doesn't have one).
+export function yearHint(track) {
+  const words = displayTitle(track.trackName).split(" ").length;
+  const wordText = `${words} word${words === 1 ? "" : "s"}`;
+  const year = (track.releaseDate || "").slice(0, 4); // "2019-11-29T08:00:00Z" -> "2019"
+  return /^\d{4}$/.test(year) ? `📅 ${year} · ${wordText}` : wordText;
+}
+
+// Picks which letters of the title to show, ADDING to the ones shown before,
+// so round 3 keeps round 2's letters. Returns the positions as a Set.
+//   fraction     - how much of the title to show (0.15 = about 15%)
+//   alreadyShown - the letters shown in earlier rounds
+//   random       - where random numbers come from (tests pass their own)
+// Rules: never more than a third of any word (so words under 3 letters
+// stay hidden), and at least 1 letter when the title allows it.
+export function pickLetters(title, fraction, alreadyShown = new Set(), random = Math.random) {
+  const chars = Array.from(displayTitle(title)); // Array.from splits other languages safely
+  const shown = new Set(alreadyShown);
+
+  // Group the letter positions by word: "Hey Jude" -> [[0, 1, 2], [4, 5, 6, 7]]
+  const words = [];
+  let word = [];
+  chars.forEach((char, position) => {
+    if (char === " ") {
+      if (word.length > 0) words.push(word);
+      word = [];
+    } else if (isLetter(char)) {
+      word.push(position);
+    }
+  });
+  if (word.length > 0) words.push(word);
+
+  const totalLetters = words.reduce((sum, w) => sum + w.length, 0);
+  const target = Math.max(1, Math.round(totalLetters * fraction));
+  const limit = (w) => Math.floor(w.length / 3); // a third of the word, rounded down
+  const shownIn = (w) => w.filter((position) => shown.has(position)).length;
+
+  // Keep adding one random letter until we reach the target
+  // or every word is at its limit.
+  while (shown.size < target) {
+    const choices = words
+      .filter((w) => shownIn(w) < limit(w))
+      .flatMap((w) => w.filter((position) => !shown.has(position)));
+    if (choices.length === 0) break;
+    shown.add(choices[Math.floor(random() * choices.length)]);
+  }
+  return shown;
+}
+
+// Turns the title into a hint like "B _ _ _ _ I _ _   L _ G _ _ _".
+// Shown letters are capitals, hidden letters are "_", and numbers,
+// punctuation and spaces always show.
+export function letterHint(title, shown) {
+  return Array.from(displayTitle(title))
+    .map((char, position) => {
+      if (char === "`") return "'"; // a backtick would break Discord's code block
+      if (!isLetter(char)) return char;
+      return shown.has(position) ? char.toUpperCase() : "_";
+    })
+    .join(" "); // spaces between letters, and 3 spaces between words
+}
+
+// " (artist: 3)" while the artist bonus is still up for grabs this round.
+function artistBonusText(game, round) {
+  if (round.artistPoints === 0) return "";
+  if (game.artistWinner) return " (artist already named)";
+  return ` (artist: ${round.artistPoints})`;
+}
+
+// Sends one round's hints: the clip, plus the year, letters, cover and artist when it's time.
+// `media` holds the downloaded preview and cover (see playGame).
+async function sendHints(message, game, track, media, round, roundNumber) {
+  // Hint 1 (every round): the audio clip. In round 1 it starts at a random
+  // spot, so it isn't always the same famous part of the song.
+  const startAt = round.randomStart
+    ? Math.floor(Math.random() * (PREVIEW_SECONDS - round.seconds + 1))
+    : 0;
+  const files = [
+    new AttachmentBuilder(await makeClip(media.audio, round.seconds, startAt), {
+      name: `guess-${roundNumber}.mp3`,
+    }),
+  ];
+
+  const whoCanGuess =
+    game.mode === GROUP
+      ? `Everyone gets ${GUESSES_PER_ROUND} guesses.`
+      : `You get ${GUESSES_PER_ROUND} guesses.`;
+
+  // The yellow card that explains this round.
+  const hint = new EmbedBuilder()
+    .setColor(0xf1c40f) // yellow
+    .setTitle(`🎵 Round ${roundNumber} of ${ROUNDS.length}`)
+    .setDescription(
+      `Listen to **${round.seconds} seconds** and type the song title.\n` +
+      `You have ${GUESS_TIME_MS / 1000} seconds. ${whoCanGuess} ` +
+      `Worth **${round.points}** point${round.points === 1 ? "" : "s"}${artistBonusText(game, round)}.`
+    );
+
+  // Round 1: the release year and how many words the title has.
+  if (round.showYear) {
+    hint.addFields({ name: "Hint", value: yearHint(track) });
+  }
+
+  // Rounds 2 and 3: some letters of the title. Each round adds to the last one's.
+  if (round.lettersShown > 0) {
+    game.lettersShown = pickLetters(track.trackName, round.lettersShown, game.lettersShown);
+    const letters = shorten(letterHint(track.trackName, game.lettersShown), 1000);
+    hint.addFields({ name: "Title", value: "```\n" + letters + "\n```" }); // a code block keeps the spacing even
+  }
+
+  // Hint 2 (rounds 2 and 3): the blurred album cover.
+  if (round.showCover) {
+    files.push(
+      new AttachmentBuilder(await makeBlurredCover(media.cover), {
+        name: "cover.png",
+      })
+    );
+    // "attachment://cover.png" tells Discord to show the file we attached
+    // inside the card, instead of as a separate file.
+    hint.setImage("attachment://cover.png");
+  }
+
+  // Hint 3 (round 3 only): the artist's name.
+  if (round.showArtist) {
+    hint.addFields({ name: "Artist", value: shorten(track.artistName, 1024) });
+  }
+
+  await message.channel.send({ embeds: [hint], files });
+}
+
 // ==================================================
-// 5. The game itself
+// 6. Collecting guesses
+// ==================================================
+
+// Adds a reaction to a guess. If the bot isn't allowed to react,
+// the game just carries on without it.
+function react(guess, emoji) {
+  Promise.resolve()
+    .then(() => guess.react(emoji))
+    .catch(() => {});
+}
+
+// Listens to the chat for ONE round and returns { winner, reason }:
+//   winner - the first guess with the right title, or null
+//   reason - why the round ended: "correct", "time", or "out-of-guesses"
+// The round ends when:
+//   - someone types the right title, or
+//   - time runs out, or
+//   - (solo only) the player has used all their guesses.
+// In a group game, one player running out doesn't end the round,
+// so everyone else still gets the full time.
+// The first person to name the artist gets the bonus straight away
+// (saved on game.artistWinner), and the round keeps going.
+export function collectGuesses(channel, game, track, round, timeMs = GUESS_TIME_MS) {
+  return new Promise((resolve) => {
+    const guessesUsed = new Map(); // userId -> how many guesses they've used this round
+    let winner = null;
+    let roundOver = false;
+
+    // Ends the round. Discord can still deliver a message or two just after
+    // stop() is called, so "roundOver" makes sure those late guesses are ignored.
+    const endRound = (reason) => {
+      roundOver = true;
+      collector.stop(reason);
+    };
+
+    // A collector keeps listening to the channel until we stop it or time runs out.
+    // (Unlike waiting for one message at a time, it never misses a message
+    // that arrives while we're busy reacting to the previous one.)
+    const collector = channel.createMessageCollector({
+      filter: (message) => isGuessMessage(message, game),
+      time: timeMs,
+    });
+
+    // Runs for every guess, in the order they were sent.
+    collector.on("collect", (guess) => {
+      if (roundOver) return; // a late message after the round ended
+
+      const userId = guess.author.id;
+      const used = guessesUsed.get(userId) || 0;
+
+      // Out of guesses: react 🚫 and don't check the guess at all.
+      if (used >= GUESSES_PER_ROUND) {
+        react(guess, "🚫");
+        return;
+      }
+      guessesUsed.set(userId, used + 1);
+
+      // Right title! They win the round.
+      if (isCorrectGuess(guess.content, track.trackName)) {
+        winner = guess;
+        react(guess, "✅");
+        endRound("correct");
+        return;
+      }
+
+      // Right artist, in a round with a bonus, and nobody has named it yet:
+      // bonus points, and the round keeps going for the title.
+      if (
+        round.artistPoints > 0 &&
+        !game.artistWinner &&
+        isArtistGuess(guess.content, track.artistName)
+      ) {
+        game.artistWinner = { userId, points: round.artistPoints };
+        scores.set(userId, (scores.get(userId) || 0) + round.artistPoints);
+        react(guess, "🎤");
+      } else {
+        // Wrong (this includes naming the artist after someone else already did).
+        react(guess, "❌");
+      }
+
+      // In solo, the round is over once the player has used all their guesses.
+      if (game.mode === SOLO && used + 1 >= GUESSES_PER_ROUND) {
+        endRound("out-of-guesses");
+      }
+    });
+
+    // The round is over (someone won, time ran out, or the solo player is out of guesses).
+    collector.on("end", (_collected, reason) => {
+      roundOver = true; // covers time running out too
+      resolve({ winner, reason });
+    });
+  });
+}
+
+// ==================================================
+// 7. The game itself
 // ==================================================
 
 // The card shown at the end, revealing the real song.
@@ -339,62 +775,17 @@ function answerCard(track) {
   return card;
 }
 
-// Plays ONE round: sends the hints, then waits for the player's guess.
-// Returns the player's guess message, or undefined if time ran out.
-async function playRound(message, track, round, roundNumber) {
-  // Hint 1 (every round): the audio clip.
-  const files = [
-    new AttachmentBuilder(await makeClip(track.previewUrl, round.seconds), {
-      name: `guess-${roundNumber}.mp3`,
-    }),
-  ];
-
-  // The yellow card that explains this round.
-  const hint = new EmbedBuilder()
-    .setColor(0xf1c40f) // yellow
-    .setTitle(`🎵 Guess the song (guess ${roundNumber} of ${ROUNDS.length})`)
-    .setDescription(
-      `Listen to **${round.seconds} seconds** and type the song title.\n` +
-      `You have ${GUESS_TIME_MS / 1000} seconds. ` +
-      `Worth **${round.points}** point${round.points === 1 ? "" : "s"}.`
-    );
-
-  // Hint 2 (rounds 2 and 3): the blurred album cover.
-  if (round.showCover) {
-    files.push(
-      new AttachmentBuilder(await makeBlurredCover(track.artworkUrl100), {
-        name: "cover.png",
-      })
-    );
-    // "attachment://cover.png" tells Discord to show the file we attached
-    // inside the card, instead of as a separate file.
-    hint.setImage("attachment://cover.png");
-  }
-
-  // Hint 3 (round 3 only): the artist's name.
-  if (round.showArtist) {
-    hint.addFields({ name: "Artist", value: shorten(track.artistName, 1024) });
-  }
-
-  // Send the card + files to the channel.
-  await message.channel.send({ embeds: [hint], files });
-
-  // Wait for the player's next message in this channel.
-  const collected = await message.channel.awaitMessages({
-    filter: (m) => m.author.id === message.author.id, // only the player's messages count
-    max: 1, // stop after one guess
-    time: GUESS_TIME_MS, // or stop when time runs out
-  });
-
-  // The guess, or undefined if they didn't type anything in time.
-  return collected.first();
+// "🎤 Artist bonus: @name +3" at the end of the game, if someone named the artist.
+function artistBonusLine(game) {
+  if (!game.artistWinner) return "";
+  return `\n🎤 Artist bonus: <@${game.artistWinner.userId}> +${game.artistWinner.points}`;
 }
 
-// Runs a whole game: gets a genre, picks a song, then plays up to 3 rounds.
-// `typedGenre` is whatever came after "/guess" (empty if nothing).
-async function playGame(message, typedGenre) {
+// Runs a whole game: rules and choices, then up to 3 rounds.
+// `typedText` is whatever came after "/guess" (empty if nothing).
+async function playGame(message, typedText) {
   const channelId = message.channel.id;
-  const playerId = message.author.id;
+  const starterId = message.author.id;
 
   // Check the limits before starting. Each one returns a short message
   // explaining why the game can't start yet.
@@ -405,8 +796,8 @@ async function playGame(message, typedGenre) {
     return;
   }
 
-  // Only one game per player (activeGames values are the player IDs).
-  if ([...activeGames.values()].includes(playerId)) {
+  // Only one game per player at a time.
+  if ([...activeGames.values()].some((game) => game.starterId === starterId)) {
     await message.reply("You're already playing in another channel. Finish that game first!");
     return;
   }
@@ -418,72 +809,89 @@ async function playGame(message, typedGenre) {
   }
 
   // A short break between a player's games.
-  const waitMs = COOLDOWN_MS - (Date.now() - (lastPlayed.get(playerId) || 0));
+  const waitMs = COOLDOWN_MS - (Date.now() - (lastPlayed.get(starterId) || 0));
   if (waitMs > 0) {
     await message.reply(`Take a breather! You can play again in ${Math.ceil(waitMs / 1000)} seconds.`);
     return;
   }
 
-  // Remember that this player is now playing in this channel.
-  activeGames.set(channelId, playerId);
+  // Remember that a game is now running in this channel.
+  // (The mode stays null until the starter picks one.)
+  const game = { starterId, mode: null, artistWinner: null, lettersShown: new Set() };
+  activeGames.set(channelId, game);
 
   // "try ... finally" makes sure the channel is ALWAYS freed at the end,
   // even if something goes wrong in the middle (like iTunes being down).
   try {
-    // If they typed a genre ("/guess jazz"), use it. Otherwise ask with buttons.
-    const genre = typedGenre || (await askForGenre(message));
-    if (!genre) return; // they didn't pick in time, so the game is cancelled
+    // Show the rules and ask for the mode and genre (unless they were typed).
+    const genre = await setUpGame(message, game, parseGuessCommand(typedText));
+    if (!genre) return; // nothing was picked in time, so the game is cancelled
 
     await message.channel.sendTyping(); // shows "Bot is typing..." while we search
 
     const track = await pickRandomTrack(genre);
     if (!track) {
-      await message.reply("I couldn't find a song for that genre. Try another one, like: /guess pop");
+      await message.channel.send("I couldn't find a song for that genre. Try another one, like: /guess pop");
       return;
     }
+
+    // Download the preview and a bigger cover once, and reuse them every round.
+    const [audio, cover] = await Promise.all([
+      download(track.previewUrl),
+      download(track.artworkUrl100.replace("100x100", "300x300")),
+    ]);
+    const media = { audio, cover };
 
     // Play the rounds one at a time.
     for (let i = 0; i < ROUNDS.length; i++) {
       const round = ROUNDS[i];
       const roundNumber = i + 1; // people count from 1, code counts from 0
-      const guess = await playRound(message, track, round, roundNumber);
 
-      // CORRECT: give points, show the answer, and end the game.
-      if (guess && isCorrectGuess(guess.content, track.trackName)) {
-        const total = (scores.get(message.author.id) || 0) + round.points;
-        scores.set(message.author.id, total);
+      await sendHints(message, game, track, media, round, roundNumber);
+      const { winner, reason } = await collectGuesses(message.channel, game, track, round);
 
-        await guess.reply({
-          content: `🎉 You got it on guess ${roundNumber}! +${round.points} (total: ${total})`,
+      // SOMEONE GOT IT: give them the points, show the answer, and end the game.
+      if (winner) {
+        const winnerId = winner.author.id;
+        const total = (scores.get(winnerId) || 0) + round.points;
+        scores.set(winnerId, total);
+
+        const result = {
+          content:
+            `🎉 <@${winnerId}> got it in round ${roundNumber}! +${round.points} (total: ${total})` +
+            artistBonusLine(game),
           embeds: [answerCard(track)],
-        });
+          allowedMentions: { parse: [] }, // show the name without sending a ping
+        };
+        // Reply to the winning guess. If that message was deleted, post it normally.
+        await winner.reply(result).catch(() => message.channel.send(result));
         return;
       }
 
-      // WRONG or TOO SLOW: tell them, then the loop moves on to the next round.
+      // NOBODY GOT IT: move on to the next round with a bigger hint.
       // (No message after the last round, because the answer is revealed below.)
       const isLastRound = roundNumber === ROUNDS.length;
       if (!isLastRound) {
-        const miss = guess ? "❌ Not quite!" : "⏰ Time's up!";
-        await message.channel.send(`${miss} Here's a bigger hint...`);
+        const why = reason === "out-of-guesses" ? "❌ Out of guesses for this round!" : "⏰ Time's up!";
+        await message.channel.send(`${why} Here's a bigger hint...`);
       }
     }
 
-    // All 3 guesses used up: reveal the answer.
+    // Nobody got it after the last round: reveal the answer.
     await message.channel.send({
-      content: "😢 Out of guesses! The answer was:",
+      content: "😢 Nobody got it! The answer was:" + artistBonusLine(game),
       embeds: [answerCard(track)],
     });
   } finally {
-    // The game is over (won, lost, or crashed), so free up the channel
-    // and start this player's cooldown.
+    // The game is over (won, lost, cancelled, or crashed), so free up
+    // the channel and start the starter's cooldown.
     activeGames.delete(channelId);
-    lastPlayed.set(playerId, Date.now());
+    lastPlayed.set(starterId, Date.now());
   }
 }
 
 // ==================================================
-// 6. The leaderboard
+// 8. The leaderboard
 // ==================================================
 
 // Shows the top 10 players, highest score first.
@@ -507,8 +915,9 @@ async function showLeaderboard(message) {
 }
 
 // ==================================================
-// 7. The event
-// messageCreate.js calls execute() for every message sent in the server.
+// 9. The event
+// messageCreate.js (typed commands) and interactionCreate.js (slash commands)
+// call execute() with the message.
 // ==================================================
 
 const event = {
@@ -528,8 +937,8 @@ const event = {
 
     try {
       if (isGuess) {
-        // Everything after "/guess" is the genre, e.g. "/guess rock" -> "rock".
-        await playGame(message, content.slice("/guess".length).trim());
+        // Everything after "/guess", e.g. "/guess solo rock" -> "solo rock".
+        await playGame(message, content.slice("/guess".length));
       } else {
         await showLeaderboard(message);
       }
@@ -546,5 +955,5 @@ const event = {
 
 export default event;
 
-// Exported so the tests can check and reset them.
-export { scores, activeGames, lastPlayed };
+// Exported so the tests (and the slash command setup) can use them.
+export { scores, activeGames, lastPlayed, GENRES, SOLO, GROUP, GUESSES_PER_ROUND };

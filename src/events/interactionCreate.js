@@ -6,6 +6,7 @@ import { favorites } from "./favorite-song.js";
 import { EmbedBuilder } from "discord.js";
 import { executePlaylistCommand } from "./playlists.js";
 import { executeAIPlay } from "./aiplay.js";
+import { executeSpotifyPlay } from "./spotify-charts.js";
 
 // Use the same JSON file as favorite-song.js
 const favoritesFile = new URL(
@@ -94,6 +95,12 @@ const event = {
         return;
       }
         
+      // SPOTIFY LIVE PLAYLISTS
+      if (commandName === "spotifyplay") {
+        await executeSpotifyPlay(interaction);
+        return;
+      }
+
       // PLAYLIST COMMANDS
         const playlistCommands = [
         "createplaylist",

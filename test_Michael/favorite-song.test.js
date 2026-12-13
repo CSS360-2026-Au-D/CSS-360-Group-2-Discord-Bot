@@ -1,6 +1,6 @@
-
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import axios from "axios";
 
 import event, { favorites } from "../src/events/favorite-song.js";
 
@@ -109,7 +109,28 @@ test("A user cannot save the same song twice with different formatting", async (
     ]);
 });
 
-test("A user can view their saved favorites", async () => {
+test("A user can view their saved favorites", async (t) => {
+    const tracks = {
+        "Perfect Ed Sheeran": {
+            trackName: "Perfect",
+            artistName: "Ed Sheeran"
+        },
+        "Hello Adele": {
+            trackName: "Hello",
+            artistName: "Adele"
+        }
+    };
+
+    t.mock.method(axios, "get", async (url, options) => {
+        const track = tracks[options.params.term];
+
+        return {
+            data: {
+                results: track ? [track] : []
+            }
+        };
+    });
+
     favorites.set("user-1", [
         "Perfect by Ed Sheeran",
         "Hello by Adele"
@@ -121,21 +142,25 @@ test("A user can view their saved favorites", async () => {
 
     await event.execute(message);
 
-    const embed = favoriteEmbed(replies[0]);
-    assert.equal(embed.title, "🎧 Your Personal Soundtrack");
-    assert.equal(
-        embed.description,
-        "Your favorite tracks, all in one place.\n\n**1.**  Perfect by Ed Sheeran\n\n**2.**  Hello by Adele"
-    );
-    assert.equal(embed.fields[0].value, "2 songs saved");
-    assert.equal(
-        embed.fields[1].value,
-        "`/removeFavorite <number>`\n`/clearFavorites`"
-    );
-    assert.equal(
-        embed.footer.text,
-        "Reply to a song message with /saveFavorite to add more"
-    );
+    const payload = replies[0];
+    const firstCard = favoriteEmbed(payload);
+    const secondCard = payload.embeds[1].toJSON();
+
+    assert.equal(replies.length, 1);
+    assert.equal(payload.embeds.length, 2);
+
+    assert.equal(firstCard.title, "1. Perfect");
+    assert.ok(firstCard.description.includes("Artist: Ed Sheeran"));
+
+    assert.equal(secondCard.title, "2. Hello");
+    assert.ok(secondCard.description.includes("Artist: Adele"));
+
+    assert.ok(payload.content.includes("Your Personal Soundtrack"));
+    assert.ok(payload.content.includes("2 songs saved"));
+    assert.ok(payload.content.includes("Page 1 of 1"));
+    assert.ok(payload.content.includes("/removefavorite"));
+    assert.ok(payload.content.includes("/clearfavorites"));
+    assert.ok(payload.content.includes("/saveFavorite"));
 });
 
 test("A user with no favorites receives an empty-list message", async () => {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import commands from "../commands/index.js";
 import guessGame from "./guess-game.js";
 import { favorites } from "./favorite-song.js";
-import { EmbedBuilder } from "discord.js";
+import { showFavoritePages } from "../services/favorite-card.js";
 import { executePlaylistCommand } from "./playlists.js";
 import { executeAIPlay } from "./aiplay.js";
 import { executeSpotifyPlay } from "./spotify-charts.js";
@@ -125,31 +125,25 @@ const event = {
       const userId = interaction.user.id;
 
       // VIEW FAVORITES
-      if (commandName === "viewfavorites") {
-        const userFavorites = favorites.get(userId) || [];
+      // VIEW FAVORITES
+if (commandName === "viewfavorites") {
+    const userFavorites = favorites.get(userId) || [];
 
-        if (userFavorites.length === 0) {
-          await interaction.editReply(
+    if (userFavorites.length === 0) {
+        await interaction.editReply(
             "You don't have any favorite songs yet!"
-          );
-          return;
-        }
-
-        const list = userFavorites
-          .map((song, index) => `**${index + 1}.** ${song}`)
-          .join("\n\n");
-
-        const embed = new EmbedBuilder()
-          .setColor(0x1db954)
-          .setTitle("🎧 Your Favorite Songs")
-          .setDescription(list)
-          .setFooter({
-            text: "Use /removefavorite to remove a song",
-          });
-
-        await interaction.editReply({ embeds: [embed] });
+        );
         return;
-      }
+    }
+
+    await showFavoritePages(
+        userFavorites,
+        userId,
+        (payload) => interaction.editReply(payload)
+    );
+
+    return;
+}
 
       // REMOVE FAVORITE
       if (commandName === "removefavorite") {

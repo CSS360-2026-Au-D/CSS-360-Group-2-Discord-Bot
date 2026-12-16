@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { EmbedBuilder } from "discord.js";
+import { showFavoritePages } from "../services/favorite-card.js";
 
 const favorites = new Map();
 const favoritesFile = new URL(
@@ -81,46 +81,23 @@ const event = {
         if (message.author.bot) return;
         const content = message.content.trim();
 
-        if (content === "/viewFavorites") {
-            const userId = message.author.id;
-            const userFavorites = favorites.get(userId) || [];
-            if (userFavorites.length === 0) {
-                await message.reply("You have no favorite songs yet!");
-                return;
-            }
+       if (content === "/viewFavorites") {
+    const userId = message.author.id;
+    const userFavorites = favorites.get(userId) || [];
 
-            // FAVORITES EMBED DISPLAY
-            // Clean and number each saved song; the number matches the argument
-            // accepted by /removeFavorite.
-            const list = userFavorites
-                .map((song, index) => `**${index + 1}.**  ${formatSong(song)}`)
-                .join("\n\n");
+    if (userFavorites.length === 0) {
+        await message.reply("You have no favorite songs yet!");
+        return;
+    }
 
-            // Present the list in the bot's green music theme, with the total,
-            // management commands, and a reminder for adding more songs.
-            const embed = new EmbedBuilder()
-                .setColor(0x1db954)
-                .setTitle("🎧 Your Personal Soundtrack")
-                .setDescription(`Your favorite tracks, all in one place.\n\n${list}`)
-                .addFields(
-                    {
-                        name: "🎶 Collection",
-                        value: `${userFavorites.length} song${userFavorites.length === 1 ? "" : "s"} saved`,
-                        inline: true
-                    },
-                    {
-                        name: "✨ Quick Actions",
-                        value: "`/removeFavorite <number>`\n`/clearFavorites`",
-                        inline: true
-                    }
-                )
-                .setFooter({
-                    text: "Reply to a song message with /saveFavorite to add more"
-                });
+    await showFavoritePages(
+        userFavorites,
+        userId,
+        (payload) => message.reply(payload)
+    );
 
-            await message.reply({ embeds: [embed] });
-            return;
-        }
+    return;
+}
 
         if (content.startsWith("/removeFavorite")) {
             const userId = message.author.id;

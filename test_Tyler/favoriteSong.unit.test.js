@@ -3,6 +3,10 @@ import event, { favorites } from "../src/events/favorite-song.js"; // adjust pat
 import * as mod from "../src/events/favorite-song.js"; // adjust path to your file
 console.log(Object.keys(mod)); // Log the keys of the imported module to see what is actually exported
 
+vi.mock("../src/commands/song.js", () => ({
+    searchITunes: vi.fn().mockResolvedValue(undefined)
+}));
+
 const BOT_ID = "bot-123";
 
 /**
@@ -83,24 +87,25 @@ describe("messageCreate event", () => {
             expect(message.reply).toHaveBeenCalledWith("You have no favorite songs yet!");
         });
 
-        it("lists favorites as a numbered list", async () => {
-            favorites.set("user-1", ["Song A", "Song B", "Song C"]);
-            const message = makeMessage({ content: "/viewFavorites" });
+        it("lists favorites as numbered song cards", async () => {
+    favorites.set("user-1", ["Song A", "Song B", "Song C"]);
+    const message = makeMessage({ content: "/viewFavorites" });
 
-            await event.execute(message);
+    await event.execute(message);
 
-            expect(message.reply).toHaveBeenCalledTimes(1);
-            const embed = favoriteEmbed(message);
-            expect(embed.title).toBe("🎧 Your Personal Soundtrack");
-            expect(embed.description).toBe(
-                "Your favorite tracks, all in one place.\n\n" +
-                "**1.**  Song A\n\n**2.**  Song B\n\n**3.**  Song C"
-            );
-            expect(embed.fields[0].value).toBe("3 songs saved");
-            expect(embed.fields[1].value).toBe(
-                "`/removeFavorite <number>`\n`/clearFavorites`"
-            );
-        });
+    expect(message.reply).toHaveBeenCalledTimes(1);
+
+    const payload = message.reply.mock.calls[0][0];
+    const embeds = payload.embeds.map(embed => embed.toJSON());
+
+    expect(embeds).toHaveLength(3);
+    expect(embeds[0].title).toBe("1. Song A");
+    expect(embeds[1].title).toBe("2. Song B");
+    expect(embeds[2].title).toBe("3. Song C");
+
+    expect(payload.content).toContain("3 songs saved");
+    expect(payload.content).toContain("Page 1 of 1");
+});
 
         it("trims whitespace around the command", async () => {
             favorites.set("user-1", ["Song A"]);
@@ -109,9 +114,7 @@ describe("messageCreate event", () => {
             await event.execute(message);
 
             const embed = favoriteEmbed(message);
-            expect(embed.description).toBe(
-                "Your favorite tracks, all in one place.\n\n**1.**  Song A"
-            );
+expect(embed.title).toBe("1. Song A");
         });
 
         it("only shows the requesting user's favorites", async () => {
@@ -121,9 +124,12 @@ describe("messageCreate event", () => {
 
             await event.execute(message);
 
-            const embed = favoriteEmbed(message);
-            expect(embed.description).toContain("**1.**  Theirs");
-            expect(embed.description).not.toContain("Mine");
+            const payload = message.reply.mock.calls[0][0];
+const embeds = payload.embeds.map(embed => embed.toJSON());
+
+expect(embeds).toHaveLength(1);
+expect(embeds[0].title).toBe("1. Theirs");
+expect(embeds[0].title).not.toContain("Mine");
         });
     });
 
@@ -259,7 +265,7 @@ describe("messageCreate event", () => {
             await event.execute(viewMessage);
 
             const embed = favoriteEmbed(viewMessage);
-            expect(embed.description).toContain("**1.**  Song A");
+expect(embed.title).toBe("1. Song A");
         });
     });
 });

@@ -15,9 +15,22 @@ import {
 import { spawn } from "child_process";
 import ffmpegPath from "ffmpeg-static";
 
-const VOICE_CHANNEL_NAME = "lounge";
-
 async function playSong(message, track) {
+  const channel = message.voiceChannel || message.member?.voice?.channel;
+
+  if (!channel) {
+    return message.reply(
+      "Join a voice channel first, then run /play to start playback."
+    );
+  }
+
+  if (
+    !channel.isVoiceBased?.() ||
+    channel.guild?.id !== message.guild.id
+  ) {
+    return message.reply("Please select a voice channel in this server.");
+  }
+
   let previewAudio;
   try {
     const response = await axios.get(track.previewUrl, {
@@ -30,29 +43,6 @@ async function playSong(message, track) {
     return message.reply("I couldn't download the song preview.");
   }
 
-  const isLoungeVoiceChannel = (candidate) =>
-    candidate.isVoiceBased() &&
-    candidate.name.toLowerCase() === VOICE_CHANNEL_NAME;
-  let channel = message.guild.channels.cache.find(isLoungeVoiceChannel);
-
-  if (!channel) {
-    try {
-      const channels = await message.guild.channels.fetch();
-      channel = channels.find(isLoungeVoiceChannel);
-    } catch (error) {
-      console.error("Failed to fetch guild channels while looking for Lounge:", error);
-      return message.reply(
-        "I couldn't look up the Lounge voice channel. Check that the bot can access this server."
-      );
-    }
-  }
-
-  if (!channel) {
-    return message.reply(
-      "I couldn't find a voice channel named \"Lounge\" in this server."
-    );
-  }
-
   const botMember = message.guild.members.me;
   if (
     botMember &&
@@ -62,7 +52,7 @@ async function playSong(message, track) {
     ])
   ) {
     return message.reply(
-      "I need Connect and Speak permissions in the Lounge voice channel to play audio."
+      `I need Connect and Speak permissions in the ${channel.name} voice channel to play audio.`
     );
   }
 

@@ -88,6 +88,15 @@ const event = {
     try {
       await interaction.deferReply();
 
+      if (commandName === "play") {
+        if (!interaction.guild) {
+          await sendResponse("Use /play in a server after joining a voice channel.");
+          return;
+        }
+
+        const member = await interaction.guild.members.fetch(interaction.user.id);
+        message.voiceChannel = member.voice.channel;
+      }
 
       // AI DJ
       if (commandName === "aiplay") {

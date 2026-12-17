@@ -67,7 +67,8 @@ function makeMessage(content, { bot = false } = {}) {
       sendTyping: vi.fn().mockResolvedValue(undefined),
       send: vi.fn().mockResolvedValue(undefined),
     },
-    guild: { channels, members: { me: null} },
+    member: { voice: { channel: voiceChannel } },
+    guild: { id: "guild-1", channels, members: { me: null} },
   };
 }
 
@@ -180,6 +181,25 @@ describe("messageCreate event smoke test", () => {
       );
     });
 
+    it("joins the voice channel the user is currently in", async () => {
+      axios.get
+        .mockResolvedValueOnce({ data: { results: [fakeTrack] } })
+        .mockResolvedValueOnce({ data: Buffer.from("audio preview") });
+      const msg = makeMessage("/play Blinding Lights");
+      msg.member.voice.channel = {
+        id: "voice-selected",
+        name: "Music Room",
+        isVoiceBased: () => true,
+        guild: { id: "guild-1", voiceAdapterCreator: {} },
+      };
+
+      await event.execute(msg);
+
+      expect(joinVoiceChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ channelId: "voice-selected" })
+      );
+    });
+
     it("reports when no playable track is found", async () => {
       axios.get.mockResolvedValue({ data: { results: [] } });
       const msg = makeMessage("/play nothing");
@@ -189,17 +209,15 @@ describe("messageCreate event smoke test", () => {
     });
 
     it("reports when the voice channel is missing", async () => {
-      axios.get
-        .mockResolvedValueOnce({ data: { results: [fakeTrack] } })
-        .mockResolvedValueOnce({ data: Buffer.from("audio preview") });
+      axios.get.mockResolvedValueOnce({ data: { results: [fakeTrack] } });
       const msg = makeMessage("/play Blinding Lights");
-      msg.guild.channels.cache.get.mockReturnValue(undefined);
-      msg.guild.channels.cache.find.mockReturnValue(undefined);
-      msg.guild.channels.fetch.mockResolvedValue([]);
+      msg.member.voice.channel = null;
       await event.execute(msg);
       expect(msg.reply).toHaveBeenCalledWith(
-        expect.stringContaining("voice channel")
+        expect.stringContaining("Join a voice channel first")
       );
+      expect(joinVoiceChannel).not.toHaveBeenCalled();
+      expect(axios.get).toHaveBeenCalledTimes(1);
     });
   });
 

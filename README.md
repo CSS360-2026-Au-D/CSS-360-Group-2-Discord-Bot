@@ -4,6 +4,52 @@
 
 Names: Jack Jiang, Suna, Tyler, Michael W, Arshitha
 
+# Sprint Release v2.1
+
+## Overview
+
+This release adds live Spotify chart playback, a multiplayer mode for Guess the Song with smarter hints, and interactive favorite song cards. It also includes an updated SBOM that reflects the project's current dependencies.
+
+## New Features
+
+### 1. Live Spotify Charts (`/spotifyplay`)
+- Plays Spotify's live charts straight into the voice channel without saving them as a playlist.
+- Supported charts: Today's Top Hits, Top 50 - Global, Top 50 - USA, Viral 50 - Global, and RapCaviar.
+- Plays up to 50 songs per chart and caches each chart for one hour to reduce repeated requests.
+
+### 2. Guess the Song: Multiplayer Mode
+- Added a Solo mode and a With Others mode so the whole channel can play together.
+- Added `mode` and `genre` slash command options, including a "Surprise me" genre.
+- Added a rules card that explains how the game works before it starts.
+
+### 3. Guess the Song: Better Hints and Artist Bonus
+- Each round gives more hints: the release year, a blurred album cover, letters of the title, and finally the artist's name.
+- Points drop as more hints are shown: 6, 4, then 2 points.
+- Naming the artist in rounds 1 and 2 earns bonus points.
+
+### 4. Interactive Favorite Song Cards
+- Shows favorite songs as cards, three songs per page.
+- Added Previous and Next buttons for paging through the list.
+- Shows how to remove a song with `/removefavorite`.
+
+## Improvements
+
+- Moved favorite card building into a new shared service, `src/services/favorite-card.js`.
+- Registered the new `/spotifyplay` command and the `/guess` options in `deploy-commands.js`.
+- Added and updated unit tests for Guess the Song and favorite song cards.
+
+## Software Bill of Materials (SBOM)
+
+- Generated using Anchore Syft v1.58.0.
+- CycloneDX JSON format (specification version 1.7).
+- Identified 102 packages from `package-lock.json`, up from 99 in v2.0.2.
+- Lists each package's version, license, and package URL (purl).
+- Included the updated SBOM as `sbom-v2.1.json` in the repo and attached it to the v2.1 release.
+
+## Summary
+
+This sprint made the bot more social and easier to use. Users can now play live Spotify charts, play Guess the Song together with better hints and bonus points, and browse their favorites with interactive cards. The updated SBOM keeps our dependency list current and supports software supply chain transparency.
+
 # Sprint Release v2.0.2
 
 ## Overview

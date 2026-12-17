@@ -2,7 +2,13 @@
 import fs from "node:fs";
 import commands from "../commands/index.js";
 import guessGame from "./guess-game.js";
-import { favorites } from "./favorite-song.js";
+import {
+  addFavorite,
+  clearFavorites,
+  favorites,
+  getSongFromMessage,
+  removeFavorite,
+} from "./favorite-song.js";
 import { showFavoritePages } from "../services/favorite-card.js";
 import { executePlaylistCommand } from "./playlists.js";
 import { executeAIPlay } from "./aiplay.js";
@@ -29,6 +35,73 @@ const event = {
   name: "interactionCreate",
 
   async execute(interaction) {
+    if (interaction.isButton()) {
+      if (
+        interaction.customId !== "song:add-favorite" &&
+        interaction.customId !== "song:remove-favorite"
+      ) {
+        return;
+      }
+
+      const song = getSongFromMessage(interaction.message);
+      if (!song) {
+        await interaction.reply({
+          content: "I couldn't find a song title on this card.",
+          ephemeral: true,
+        });
+        return;
+      }
+
+      if (interaction.customId === "song:remove-favorite") {
+        const result = removeFavorite(interaction.user.id, song);
+
+        if (result.status === "not-found") {
+          await interaction.reply({
+            content: "That song isn't in your favorites.",
+            ephemeral: true,
+          });
+          return;
+        }
+
+        if (result.status === "error") {
+          await interaction.reply({
+            content: "Unable to remove your favorite song.",
+            ephemeral: true,
+          });
+          return;
+        }
+
+        await interaction.reply({
+          content: `Removed **${song}** from your favorites!`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      const result = addFavorite(interaction.user.id, song);
+      if (result.status === "duplicate") {
+        await interaction.reply({
+          content: "That song is already in your favorites.",
+          ephemeral: true,
+        });
+        return;
+      }
+
+      if (result.status === "error") {
+        await interaction.reply({
+          content: "Unable to save your favorite song.",
+          ephemeral: true,
+        });
+        return;
+      }
+
+      await interaction.reply({
+        content: `Added **${song}** to your favorites!`,
+        ephemeral: true,
+      });
+      return;
+    }
+
     if (!interaction.isChatInputCommand()) return;
 
     const commandName = interaction.commandName;
@@ -139,7 +212,11 @@ if (commandName === "viewfavorites") {
     await showFavoritePages(
         userFavorites,
         userId,
-        (payload) => interaction.editReply(payload)
+        (payload) => interaction.editReply(payload),
+        {
+            remove: removeFavorite,
+            clear: clearFavorites
+        }
     );
 
     return;

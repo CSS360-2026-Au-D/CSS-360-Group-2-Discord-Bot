@@ -224,6 +224,36 @@ const commands = [
         .setDescription("New playlist description (optional)")
         .setRequired(false)
     ),
+  
+  new SlashCommandBuilder()
+  .setName("resetstats")
+  .setDescription("Delete your listening history"),
+
+  new SlashCommandBuilder()
+  .setName("aiplaylist")
+  .setDescription("Let Gemini create a saved playlist for you")
+  .addStringOption(option =>
+    option.setName("prompt")
+      .setDescription("Mood, artist, genre, or music preference")
+      .setRequired(true)
+  )
+  .addIntegerOption(option =>
+    option.setName("count")
+      .setDescription("Number of songs (1-30)")
+      .setRequired(true)
+      .setMinValue(1)
+      .setMaxValue(30)
+  )
+  .addStringOption(option =>
+    option.setName("name")
+      .setDescription("Playlist name (optional)")
+      .setRequired(false)
+  ),
+
+  new SlashCommandBuilder()
+    .setName("mystats")
+    .setDescription("See your listening time, top songs, and top artists"),
+    
 ].map(command => command.toJSON());
 
 export default async function deployCommands(client) {

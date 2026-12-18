@@ -5,6 +5,7 @@ import {
 } from "discord.js";
 import { searchITunes } from "../commands/song.js";
 
+import { recordListen } from "./listening-stats.js";
 import {
   joinVoiceChannel,
   createAudioPlayer,
@@ -133,6 +134,23 @@ function resolveSong(session, song) {
 }
 
 
+// Adds the time the current track actually played (paused time excluded).
+function recordCurrentListen(session) {
+  const resource = session.currentResource;
+  session.currentResource = null; // prevents counting the same track twice
+  if (!resource) return;
+
+  const listeners = [...(session.channel?.members?.values() ?? [])]
+    .filter((member) => !member.user.bot)
+    .map((member) => member.id);
+
+  recordListen(
+    listeners,
+    session.songs[session.currentIndex],
+    resource.playbackDuration
+  );
+}
+
 async function startTrack(session, index) {
   if (session.stopped) return false;
 
@@ -190,8 +208,11 @@ async function startTrack(session, index) {
     });
 
     const resource = createAudioResource(ffmpeg.stdout, {
+      
       inputType: StreamType.Raw,
     });
+
+    session.currentResource = resource;
 
     session.currentIndex = index;
     session.isTrackPlaying = true;
@@ -252,6 +273,7 @@ async function changeTrack(session, index) {
 
   try {
     session.isTrackPlaying = false;
+    recordCurrentListen(session);
 
     // Prevent the old track's Idle event from
     // automatically advancing the queue.
@@ -280,6 +302,7 @@ async function stopSession(session, status = "⏹️ Playback stopped.") {
   session.isTrackPlaying = false;
 
   session.collector?.stop();
+  recordCurrentListen(session);
 
   session.player.stop(true);
   killFFmpeg(session);
@@ -544,6 +567,9 @@ export async function startPlaylistPlayback(
       saveSongs: onSongUpdated,
       lookups: new Map(),
 
+      channel,
+      currentResource: null,
+
     };
 
     sessions.set(guild.id, session);
@@ -560,6 +586,7 @@ export async function startPlaylistPlayback(
       }
 
       session.isTrackPlaying = false;
+      recordCurrentListen(session);
       killFFmpeg(session);
 
       await advanceQueue(session);
@@ -633,4 +660,21 @@ export async function startPlaylistPlayback(
       "I couldn't start playlist playback. Check the bot logs."
     ).catch(() => {});
   }
+
+
+
+
+  // Adds the time the current track actually played (pauses excluded).
+  function recordCurrentListen(session) {
+    const resource = session.currentResource;
+    session.currentResource = null; // prevents double counting
+    if (!resource) return;
+
+    const listeners = [...(session.channel?.members?.values() ?? [])]
+      .filter((m) => !m.user.bot)
+      .map((m) => m.id);
+
+    recordListen(listeners, session.songs[session.currentIndex], resource.playbackDuration);
+  }
+
 }

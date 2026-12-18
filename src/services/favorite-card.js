@@ -7,7 +7,7 @@ import {
 
 import { searchITunes } from "../commands/song.js";
 
-const SONGS_PER_PAGE = 3;
+const SONGS_PER_PAGE = 1;
 
 function formatSong(song) {
     return song
@@ -73,6 +73,14 @@ async function createSongCard(song, index) {
     return card;
 }
 export async function buildFavoritePage(songs, page = 0) {
+    if (songs.length === 0) {
+        return {
+            content: "You have no favorite songs yet!",
+            embeds: [],
+            components: []
+        };
+    }
+
     const totalPages = Math.ceil(songs.length / SONGS_PER_PAGE);
 
     const start = page * SONGS_PER_PAGE;
@@ -88,47 +96,57 @@ export async function buildFavoritePage(songs, page = 0) {
 
     return {
     content: `🎧 **Your Personal Soundtrack**\n` +
-        `Page ${page + 1} of ${totalPages} | ${songs.length} songs saved\n\n` +
-        "**Quick Actions**\n" +
-        "`/removefavorite` — Remove a song by number\n" +
-        "`/clearfavorites` — Clear all favorites\n" +
-        "Reply to a song message with `/saveFavorite` to add more.",
+        `Page ${page + 1} of ${totalPages} | ${songs.length} songs saved`,
     embeds,
-    components: [createNavigationButtons(page, totalPages)]
+    components: [
+        createNavigationButtons(page, totalPages)
+    ]
 };
 }
 function createNavigationButtons(page, totalPages) {
     const previousButton = new ButtonBuilder()
         .setCustomId("favorites_previous")
-        .setLabel("◀ Previous")
+        .setLabel("Previous")
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(page === 0);
 
+    const removeButton = new ButtonBuilder()
+        .setCustomId("favorites_remove_current")
+        .setLabel("Remove Song")
+        .setStyle(ButtonStyle.Danger);
+
+    const clearButton = new ButtonBuilder()
+        .setCustomId("favorites_clear")
+        .setLabel("Clear All")
+        .setStyle(ButtonStyle.Danger);
+
     const nextButton = new ButtonBuilder()
         .setCustomId("favorites_next")
-        .setLabel("Next ▶")
+        .setLabel("Next")
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(page >= totalPages - 1);
 
     return new ActionRowBuilder()
-        .addComponents(previousButton, nextButton);
+        .addComponents(previousButton, removeButton, clearButton, nextButton);
 }
-export async function showFavoritePages(songs, userId, sendReply) {
+export async function showFavoritePages(songs, userId, sendReply, actions = {}) {
     const savedSongs = [...songs];
     let page = 0;
 
-    const totalPages = Math.ceil(savedSongs.length / SONGS_PER_PAGE);
+    let totalPages = Math.ceil(savedSongs.length / SONGS_PER_PAGE);
 
     const reply = await sendReply(
         await buildFavoritePage(savedSongs, page)
     );
 
-    if (totalPages <= 1) return;
+    if (!reply?.createMessageComponentCollector) return;
 
     const collector = reply.createMessageComponentCollector({
         filter: (interaction) =>
-            ["favorites_previous", "favorites_next"]
-                .includes(interaction.customId),
+            interaction.customId === "favorites_previous" ||
+            interaction.customId === "favorites_next" ||
+            interaction.customId === "favorites_clear" ||
+            interaction.customId === "favorites_remove_current",
         time: 300000
     });
 
@@ -154,17 +172,38 @@ export async function showFavoritePages(songs, userId, sendReply) {
             try {
                 await interaction.deferUpdate();
 
-                const direction =
-                    interaction.customId === "favorites_next" ? 1 : -1;
+                if (interaction.customId === "favorites_remove_current") {
+                    const removedSong = savedSongs[page];
 
-                page = Math.max(
-                    0,
-                    Math.min(page + direction, totalPages - 1)
-                );
+                    if (typeof actions.remove === "function" && removedSong) {
+                        actions.remove(userId, removedSong);
+                    }
 
-                await reply.edit(
-                    await buildFavoritePage(savedSongs, page)
-                );
+                    if (removedSong) savedSongs.splice(page, 1);
+                    totalPages = Math.ceil(savedSongs.length / SONGS_PER_PAGE);
+                    page = Math.min(page, Math.max(totalPages - 1, 0));
+                    await reply.edit(await buildFavoritePage(savedSongs, page));
+                } else if (interaction.customId === "favorites_clear") {
+                    if (typeof actions.clear === "function") {
+                        actions.clear(userId);
+                    }
+                    savedSongs.splice(0, savedSongs.length);
+                    totalPages = 0;
+                    page = 0;
+                    await reply.edit(await buildFavoritePage(savedSongs, page));
+                } else {
+                    const direction =
+                        interaction.customId === "favorites_next" ? 1 : -1;
+
+                    page = Math.max(
+                        0,
+                        Math.min(page + direction, totalPages - 1)
+                    );
+
+                    await reply.edit(
+                        await buildFavoritePage(savedSongs, page)
+                    );
+                }
             } finally {
                 updating = false;
             }

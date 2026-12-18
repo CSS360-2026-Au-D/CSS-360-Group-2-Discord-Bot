@@ -2,7 +2,23 @@
 // Searches the iTunes Search API and replies with a song card and preview.
 
 import axios from "axios";
-import { EmbedBuilder } from "discord.js";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+} from "discord.js";
+
+const favoriteButtons = new ActionRowBuilder().addComponents(
+  new ButtonBuilder()
+    .setCustomId("song:add-favorite")
+    .setLabel("Save to Favorites")
+    .setStyle(ButtonStyle.Success),
+  new ButtonBuilder()
+    .setCustomId("song:remove-favorite")
+    .setLabel("Remove from Favorites")
+    .setStyle(ButtonStyle.Danger)
+);
 
 export const searchITunes = async (term) => {
   const response = await axios.get("https://itunes.apple.com/search", {
@@ -90,13 +106,14 @@ export default {
       }
 
       if (!track.previewUrl) {
-        await message.reply({ embeds: [card] });
+        await message.reply({ embeds: [card], components: [favoriteButtons] });
         return;
       }
 
       try {
         await message.reply({
           embeds: [card],
+          components: [favoriteButtons],
           files: [
             {
               attachment: track.previewUrl,
@@ -110,6 +127,7 @@ export default {
         await message.reply({
           content: `▶️ Preview: ${track.previewUrl}`,
           embeds: [card],
+          components: [favoriteButtons],
         });
       }
     } catch (error) {

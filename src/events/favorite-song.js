@@ -41,7 +41,7 @@ function saveFavorites() {
 }
 // Prefer plain message text; for embed-only song cards, build a title and
 // artist string from the first titled embed.
-function getSongFromMessage(message) {
+export function getSongFromMessage(message) {
     const content = message.content?.trim();
     if (content) return content;
 
@@ -66,10 +66,109 @@ function formatSong(song) {
         .trim();
 }
 
-function normalizeSong(song) {
+export function normalizeSong(song) {
     // Canonicalize song text before comparing favorites: remove Markdown and
     // /play's wrapper, collapse whitespace, and ignore capitalization.
     return formatSong(song).toLowerCase();
+}
+
+export function clearFavorites(userId) {
+    const previousFavorites = favorites.get(userId);
+
+    if (!previousFavorites || previousFavorites.length === 0) {
+        return { status: "empty" };
+    }
+
+    favorites.delete(userId);
+
+    try {
+        saveFavorites();
+        return { status: "cleared" };
+    } catch (error) {
+        favorites.set(userId, previousFavorites);
+        console.error("Failed to clear favorite songs:", error);
+        return { status: "error" };
+    }
+}
+
+export function removeFavoriteNumber(userId, number) {
+    const userFavorites = favorites.get(userId) || [];
+
+    if (!/^[1-9]\d*$/.test(number)) {
+        return { status: "invalid" };
+    }
+
+    const index = Number(number) - 1;
+    if (index >= userFavorites.length) {
+        return { status: "not-found" };
+    }
+
+    const [removedSong] = userFavorites.splice(index, 1);
+
+    if (userFavorites.length === 0) {
+        favorites.delete(userId);
+    }
+
+    try {
+        saveFavorites();
+        return { status: "removed", song: removedSong };
+    } catch (error) {
+        userFavorites.splice(index, 0, removedSong);
+        favorites.set(userId, userFavorites);
+        console.error("Failed to remove favorite song:", error);
+        return { status: "error" };
+    }
+}
+
+export function removeFavorite(userId, song) {
+    const normalizedSong = normalizeSong(song);
+    const userFavorites = favorites.get(userId) || [];
+    const index = userFavorites.findIndex(
+        (favorite) => normalizeSong(favorite) === normalizedSong
+    );
+
+    if (index === -1) {
+        return { status: "not-found" };
+    }
+
+    const [removedSong] = userFavorites.splice(index, 1);
+
+    if (userFavorites.length === 0) {
+        favorites.delete(userId);
+    }
+
+    try {
+        saveFavorites();
+        return { status: "removed", song: removedSong };
+    } catch (error) {
+        userFavorites.splice(index, 0, removedSong);
+        favorites.set(userId, userFavorites);
+        console.error("Failed to remove favorite song:", error);
+        return { status: "error" };
+    }
+}
+
+export function addFavorite(userId, song) {
+    const normalizedSong = normalizeSong(song);
+    const userFavorites = favorites.get(userId) || [];
+
+    if (userFavorites.some((favorite) => normalizeSong(favorite) === normalizedSong)) {
+        return { status: "duplicate" };
+    }
+
+    const hadFavorites = favorites.has(userId);
+    userFavorites.push(song);
+    favorites.set(userId, userFavorites);
+
+    try {
+        saveFavorites();
+        return { status: "added" };
+    } catch (error) {
+        userFavorites.pop();
+        if (!hadFavorites) favorites.delete(userId);
+        console.error("Failed to save favorite songs:", error);
+        return { status: "error" };
+    }
 }
 
 const event = {
@@ -93,7 +192,11 @@ const event = {
     await showFavoritePages(
         userFavorites,
         userId,
-        (payload) => message.reply(payload)
+        (payload) => message.reply(payload),
+        {
+            remove: removeFavorite,
+            clear: clearFavorites
+        }
     );
 
     return;
@@ -191,29 +294,13 @@ return message.reply(`Removed ${removedSong} from your favorites.`);
             );
         }
 
-        const userId = message.author.id;
-        const userFavorites = favorites.get(userId) || [];
-        const normalizedSong = normalizeSong(song);
-        // Check only this user's list so equivalent titles cannot be saved twice.
-        if (userFavorites.some((favorite) => normalizeSong(favorite) === normalizedSong)) {
+        const result = addFavorite(message.author.id, song);
+
+        if (result.status === "duplicate") {
             return message.reply("That song is already in your favorites.");
         }
 
-               const hadFavorites = favorites.has(userId);
-
-        userFavorites.push(song);
-        favorites.set(userId, userFavorites);
-
-        try {
-            saveFavorites();
-        } catch (error) {
-            userFavorites.pop();
-
-            if (!hadFavorites) {
-                favorites.delete(userId);
-            }
-
-            console.error("Failed to save favorite songs:", error);
+        if (result.status === "error") {
             return message.reply("Unable to save your favorite song.");
         }
 

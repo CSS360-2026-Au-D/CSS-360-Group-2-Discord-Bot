@@ -144,23 +144,16 @@ test("A user can view their saved favorites", async (t) => {
 
     const payload = replies[0];
     const firstCard = favoriteEmbed(payload);
-    const secondCard = payload.embeds[1].toJSON();
 
     assert.equal(replies.length, 1);
-    assert.equal(payload.embeds.length, 2);
+    assert.equal(payload.embeds.length, 1);
 
     assert.equal(firstCard.title, "1. Perfect");
     assert.ok(firstCard.description.includes("Artist: Ed Sheeran"));
 
-    assert.equal(secondCard.title, "2. Hello");
-    assert.ok(secondCard.description.includes("Artist: Adele"));
-
     assert.ok(payload.content.includes("Your Personal Soundtrack"));
     assert.ok(payload.content.includes("2 songs saved"));
-    assert.ok(payload.content.includes("Page 1 of 1"));
-    assert.ok(payload.content.includes("/removefavorite"));
-    assert.ok(payload.content.includes("/clearfavorites"));
-    assert.ok(payload.content.includes("/saveFavorite"));
+    assert.ok(payload.content.includes("Page 1 of 2"));
 });
 
 test("A user with no favorites receives an empty-list message", async () => {

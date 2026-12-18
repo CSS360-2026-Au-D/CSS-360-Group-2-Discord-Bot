@@ -1,8 +1,6 @@
-
 import { askGemini } from "../services/gemini.js";
 import { searchITunes } from "../commands/song.js";
 import { startPlaylistPlayback } from "./playlist-player.js";
-
 
 function parseGeminiSongs(answer) {
   const cleaned = answer
@@ -28,25 +26,9 @@ function parseGeminiSongs(answer) {
   );
 }
 
-export async function executeAIPlay(interaction) {
-  const prompt = interaction.options.getString("prompt").trim();
-  const count = interaction.options.getInteger("count");
-
-  const voiceChannel = interaction.member?.voice?.channel;
-
-  if (!voiceChannel) {
-    await interaction.editReply(
-      "🔊 Please join a voice channel before using /aiplay!"
-    );
-    return;
-  }
-
-  await interaction.editReply(
-    `🤖 Gemini is creating your AI DJ queue for **${prompt}**...`
-  );
-
-  try {
-    const question = `
+// Shared by /aiplay and /aiplaylist
+export async function getAISongRecommendations(prompt, count) {
+  const question = `
 You are an expert music DJ.
 
 The user wants ${count} songs based on this request:
@@ -77,12 +59,33 @@ Required format:
 }
 `;
 
-    const answer = await askGemini(question, {
-      maxOutputTokens: 4096,
-      responseMimeType: "application/json",
-    });
+  const answer = await askGemini(question, {
+    maxOutputTokens: 4096,
+    responseMimeType: "application/json",
+  });
 
-    const recommendations = parseGeminiSongs(answer);
+  return parseGeminiSongs(answer);
+}
+
+export async function executeAIPlay(interaction) {
+  const prompt = interaction.options.getString("prompt").trim();
+  const count = interaction.options.getInteger("count");
+
+  const voiceChannel = interaction.member?.voice?.channel;
+
+  if (!voiceChannel) {
+    await interaction.editReply(
+      "🔊 Please join a voice channel before using /aiplay!"
+    );
+    return;
+  }
+
+  await interaction.editReply(
+    `🤖 Gemini is creating your AI DJ queue for **${prompt}**...`
+  );
+
+  try {
+    const recommendations = await getAISongRecommendations(prompt, count);
 
     if (recommendations.length === 0) {
       throw new Error("Gemini did not recommend any songs.");

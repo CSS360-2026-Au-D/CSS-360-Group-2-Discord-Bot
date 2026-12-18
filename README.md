@@ -34,11 +34,26 @@ This release adds live Spotify chart playback, a multiplayer mode for Guess the 
 - Added Previous and Next buttons for paging through the list.
 - Provides clickable Spotify search links for each song. 
 
+### 5. AI-Generated Playlists (`/aiplaylist`)
+- Describe a mood, artist, or genre and Gemini builds a saved playlist for you.
+- Choose how many songs to include (1-30) and optionally name the playlist.
+- Playlists are saved to your collection and work with `/viewplaylist`, `/playplaylist`, `/addtoplaylist`, and `/removefromplaylist`.
+- Duplicate songs are filtered out, and iTunes previews are found when the playlist is played.
+
+### 6. Listening Stats (`/mystats` and `/resetstats`)
+- Tracks how long you have listened and how many times you have played each song.
+- `/mystats` shows your total time listened, songs played, top 5 songs, and top 5 artists.
+- Works with `/play`, `/playplaylist`, and `/aiplay`. Time spent paused is not counted.
+- Stats are saved in `listening-stats.json` and survive bot restarts.
+- `/resetstats` deletes your own listening history.
+
 ## Improvements
 
 - Moved favorite card building into a new shared service, `src/services/favorite-card.js`.
 - Registered the new `/spotifyplay` command and the `/guess` options in `deploy-commands.js`.
 - Added and updated unit tests for Guess the Song and favorite song cards.
+- Moved the Gemini song recommendation logic into a shared function, `getAISongRecommendations`, used by both `/aiplay` and `/aiplaylist`.
+- Registered the new `/aiplaylist`, `/mystats`, and `/resetstats` commands in `deploy-commands.js`.
 
 ## Software Bill of Materials (SBOM)
 
@@ -159,6 +174,7 @@ This release introduces Spotify playlist importing and AI-powered music queue ge
 - CycloneDX JSON format (specification version 1.7).
 - Identified 99 packages.
 - Included the updated SBOM as `sbom-v2.0.2.json`.
+- Regenerated for the final v2.1 release with Anchore Syft. No new dependencies were added by the new features.
 
 ## Summary
 

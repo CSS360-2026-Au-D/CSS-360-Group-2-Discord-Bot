@@ -3,6 +3,7 @@
 
 import axios from "axios";
 import { PermissionFlagsBits } from "discord.js";
+import { recordListen } from "../events/listening-stats.js";
 import {
   joinVoiceChannel,
   createAudioPlayer,
@@ -63,6 +64,7 @@ async function playSong(message, track) {
     selfDeaf: false,
   });
   const player = createAudioPlayer();
+  let resource;
   let ffmpeg;
   let ffmpegStderr = "";
   let cleanedUp = false;
@@ -70,6 +72,20 @@ async function playSong(message, track) {
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+
+    // Record listening time for the stats feature
+    if (resource) {
+      const listeners = [...channel.members.values()]
+        .filter((member) => !member.user.bot)
+        .map((member) => member.id);
+
+      recordListen(
+        listeners,
+        { trackName: track.trackName, artistName: track.artistName },
+        resource.playbackDuration
+      );
+    }
+
     connection.destroy();
     if (ffmpeg && ffmpeg.exitCode === null && ffmpeg.signalCode === null) {
       ffmpeg.kill();
@@ -118,7 +134,7 @@ async function playSong(message, track) {
       }
     });
 
-    const resource = createAudioResource(ffmpeg.stdout, {
+    resource = createAudioResource(ffmpeg.stdout, {
       inputType: StreamType.Raw,
     });
     player.play(resource);

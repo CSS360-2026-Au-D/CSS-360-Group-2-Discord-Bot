@@ -2,6 +2,10 @@
 import fs from "node:fs";
 import commands from "../commands/index.js";
 import guessGame from "./guess-game.js";
+
+
+import { executeStatsCommand, executeResetStatsCommand } from "./listening-stats.js";
+
 import {
   addFavorite,
   clearFavorites,
@@ -176,6 +180,17 @@ const event = {
         await executeAIPlay(interaction);
         return;
       }
+
+      // LISTENING STATS
+      if (commandName === "mystats") {
+        await executeStatsCommand(interaction);
+        return;
+      }
+
+      if (commandName === "resetstats") {
+        await executeResetStatsCommand(interaction);
+        return;
+      }
         
       // SPOTIFY LIVE PLAYLISTS
       if (commandName === "spotifyplay") {
@@ -194,6 +209,7 @@ const event = {
         "renameplaylist",
         "playplaylist",
         "importspotify",
+        "aiplaylist",
         ];
 
         if (playlistCommands.includes(commandName)) {

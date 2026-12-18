@@ -30,7 +30,7 @@ This release adds live Spotify chart playback, a multiplayer mode for Guess the 
 ### 4. Interactive Favorite Song Cards
 - Shows favorite songs as cards, three songs per page.
 - Added Previous and Next buttons for paging through the list.
-- Shows how to remove a song with `/removefavorite`.
+- Provides clickable Spotify search links for each song. 
 
 ## Improvements
 

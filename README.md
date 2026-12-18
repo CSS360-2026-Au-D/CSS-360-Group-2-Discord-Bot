@@ -28,7 +28,9 @@ This release adds live Spotify chart playback, a multiplayer mode for Guess the 
 - Naming the artist in rounds 1 and 2 earns bonus points.
 
 ### 4. Interactive Favorite Song Cards
-- Shows favorite songs as cards, three songs per page.
+- Displays saved favorite songs in individual cards
+- Displays up to three favorite songs per page.
+- Includes song titles, artist names, and album artwork when available.
 - Added Previous and Next buttons for paging through the list.
 - Provides clickable Spotify search links for each song. 
 
